@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Language = "pt" | "en";
 
@@ -42,13 +42,19 @@ type KpiResponse = {
 
 type ScenarioResponse = {
   portfolio_id: string;
+  simulation_method: string;
+  steering_readout: string;
   base_recovery_ratio: number;
+  deterministic_recovery_ratio: number;
   scenario_recovery_ratio: number;
+  stochastic_recovery_ratio: number | null;
   monte_carlo_recovery_ratio: number | null;
   impact: number;
   estimated_recovery_base: number;
   estimated_recovery_scenario: number;
 };
+
+type SimulationMethod = "none" | "monte_carlo" | "bootstrap" | "triangular";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -63,6 +69,7 @@ type TrendPoint = {
 type InfoKey =
   | "upload"
   | "kpi"
+  | "bestPractice"
   | "cro"
   | "croExposure"
   | "croRecovery"
@@ -87,6 +94,8 @@ type I18nText = {
   uploadFailed: string;
   kpisFailed: string;
   sectionKpi: string;
+  sectionExecutive: string;
+  sectionExecutiveSubtitle: string;
   noData: string;
   exposureTotal: string;
   principalOutstanding: string;
@@ -119,6 +128,11 @@ type I18nText = {
   alertMedium: string;
   alertLow: string;
   sectionScenario: string;
+  methodLabel: string;
+  methodNone: string;
+  methodMonteCarlo: string;
+  methodBootstrap: string;
+  methodTriangular: string;
   collectionEfficiency: string;
   macroStress: string;
   monteCarlo: string;
@@ -126,6 +140,8 @@ type I18nText = {
   scenarioFailed: string;
   baseRatio: string;
   scenarioRatio: string;
+  deterministicRatio: string;
+  stochasticRatio: string;
   impact: string;
   baseRecovery: string;
   scenarioRecovery: string;
@@ -137,6 +153,11 @@ type I18nText = {
   answerPanel: string;
   recentQuestions: string;
   recentAnswers: string;
+  noQuestionHistory: string;
+  viewPreviousAnswer: string;
+  hidePreviousAnswer: string;
+  currentQuestion: string;
+  currentAnswer: string;
   noAnswers: string;
   tableField: string;
   tableValue: string;
@@ -150,8 +171,15 @@ type I18nText = {
   croRecoveryInfo: string;
   croRiskInfo: string;
   croWatchlistInfo: string;
+  bestPracticeInfo: string;
   scenarioInfo: string;
   chatInfo: string;
+  assetScore: string;
+  diversificationHHI: string;
+  concentrationRisk: string;
+  severeDpdShare: string;
+  legalShare: string;
+  restructuringShare: string;
 };
 
 const I18N: Record<Language, I18nText> = {
@@ -171,6 +199,8 @@ const I18N: Record<Language, I18nText> = {
     uploadFailed: "Falha no upload",
     kpisFailed: "Falha ao obter indicadores",
     sectionKpi: "2) Principais Indicadores",
+    sectionExecutive: "2) Dashboard Tecnico de Asset Management",
+    sectionExecutiveSubtitle: "Vista tecnica de performance, risco e concentracao para priorizacao operacional da carteira.",
     noData: "Sem dados ainda. Faça upload de um ficheiro.",
     exposureTotal: "Exposure Total",
     principalOutstanding: "Capital em Divida",
@@ -189,12 +219,12 @@ const I18N: Record<Language, I18nText> = {
     concentrationByRegion: "Concentracao por Regiao",
     dpdBuckets: "Buckets DPD",
     portfolioStatus: "Status da Carteira",
-    sectionCroDashboard: "3) Dashboard CRO: Tendencias e Pressao de Risco",
-    sectionCroSubtitle: "Vista executiva para o CRO com trajetoria de exposure, recuperacao e indicadores de deterioracao.",
+    sectionCroDashboard: "3) Cockpit Tecnico de Performance e Risco",
+    sectionCroSubtitle: "Monitorização tecnica de exposição, recuperação, severidade e concentração para priorização operacional.",
     exposureTrend: "Tendencia de Exposure (rolling)",
     recoveryTrend: "Tendencia de Recuperacao",
     riskPressure: "Indice de Pressao de Risco",
-    croWatchlist: "Watchlist para reporte ao CRO",
+    croWatchlist: "Watchlist de Concentracao",
     expected12m: "Esperado 12M",
     riskIndex: "Indice de risco",
     legalPressure: "Pressao Legal",
@@ -202,7 +232,12 @@ const I18N: Record<Language, I18nText> = {
     alertHigh: "ALTO",
     alertMedium: "MEDIO",
     alertLow: "BAIXO",
-    sectionScenario: "4) Simulacao de Cenario de Recuperacao",
+    sectionScenario: "4) Recovery Scenario Simulation",
+    methodLabel: "Tecnica de Modelacao",
+    methodNone: "Deterministico (sem simulacao)",
+    methodMonteCarlo: "Monte Carlo",
+    methodBootstrap: "Bootstrap Historico",
+    methodTriangular: "Distribuicao Triangular",
     collectionEfficiency: "Eficiencia de Cobranca (+)",
     macroStress: "Stress Macro (-)",
     monteCarlo: "Monte Carlo (1500 runs)",
@@ -210,6 +245,8 @@ const I18N: Record<Language, I18nText> = {
     scenarioFailed: "Falha no cenario",
     baseRatio: "Racio Base",
     scenarioRatio: "Racio Cenario",
+    deterministicRatio: "Racio Deterministico",
+    stochasticRatio: "Racio Estocastico",
     impact: "Impacto",
     baseRecovery: "Rec. Base",
     scenarioRecovery: "Rec. Cenario",
@@ -221,6 +258,11 @@ const I18N: Record<Language, I18nText> = {
     answerPanel: "Painel de respostas",
     recentQuestions: "Perguntas recentes",
     recentAnswers: "Respostas recentes",
+    noQuestionHistory: "As perguntas anteriores vão aparecer aqui.",
+    viewPreviousAnswer: "Ver resposta",
+    hidePreviousAnswer: "Ocultar resposta",
+    currentQuestion: "Pergunta atual",
+    currentAnswer: "Resposta atual",
     noAnswers: "As respostas do chatbot vão aparecer aqui.",
     tableField: "Campo",
     tableValue: "Valor",
@@ -229,13 +271,20 @@ const I18N: Record<Language, I18nText> = {
     chatFailed: "Falha no chatbot",
     uploadInfo: "O score de qualidade parte de 100% e penaliza colunas em falta, IDs duplicados, segmentos desconhecidos e estados não reconhecidos. O portfolio ID é um identificador técnico gerado no upload para ligar ficheiro, KPIs e cenários.",
     kpiInfo: "Exposure total, principal, juros e LGD são agregados diretamente da carteira carregada. O rácio de recuperação previsto resulta do motor local de recuperação e é combinado com exposição para estimar valor recuperável. DPD médio, buckets, concentrações e status são distribuições calculadas sobre todos os NPLs válidos.",
-    croInfo: "Este dashboard executivo transforma os KPIs atuais numa leitura de tendência e pressão de risco. As séries T-3, T-2 e T-1 são proxies rolling para apoiar reporte ao CRO; o ponto 12M projeta o efeito esperado de recuperação sobre a exposição atual.",
-    croExposureInfo: "A tendência de exposure usa a exposure atual como base e aplica um perfil rolling histórico simplificado para mostrar redução gradual esperada. O ponto 12M desconta a exposição atual pelo efeito da recuperação prevista a 12 meses.",
-    croRecoveryInfo: "A tendência de recuperação usa o rácio previsto atual como âncora e cria uma rampa histórica simplificada para mostrar melhoria ou deterioração. O ponto 12M incorpora o cenário ativo, quando existe, acrescido de uma melhoria prudente de execução.",
-    croRiskInfo: "O índice de pressão de risco combina LGD médio, percentagem em ação legal e severidade de DPD. A fórmula usada é 45% LGD + 30% legal ratio + 25% DPD ratio, limitada entre 0 e 100.",
-    croWatchlistInfo: "A watchlist ordena segmentos, produtos e regiões pela maior concentração relativa. Quanto maior a concentração, maior a materialidade potencial para reporte ao CRO; o badge classifica essa concentração como baixa, média ou alta.",
+    croInfo: "Este cockpit técnico agrega os sinais operacionais da carteira em quatro blocos: exposição, recuperação, severidade e concentração. O objetivo é apoiar triagem de backlog, alocação de capacidade e controlo de limites.",
+    croExposureInfo: "A curva de exposição usa a exposição atual como âncora e um perfil rolling simplificado para leitura de trajetória. O ponto 12M representa a exposição residual esperada após efeito de recuperação.",
+    croRecoveryInfo: "A curva de recuperação usa o rácio previsto atual e uma rampa histórica simplificada para leitura de aceleração ou desaceleração. O ponto 12M incorpora o cenário ativo, quando disponível.",
+    croRiskInfo: "O índice de pressão de risco combina LGD médio, quota em ação legal e severidade de DPD. Fórmula: 45% LGD + 30% legal share + 25% DPD severity, limitada entre 0 e 100.",
+    croWatchlistInfo: "A watchlist ordena segmento, produto e região por concentração relativa. Serve para identificar pockets de risco e priorizar ações de mitigação por limite de concentração.",
+    bestPracticeInfo: "Em asset management institucional, um dashboard tecnico deve separar KPIs de exposição, recuperação, severidade e concentração, com métricas rastreáveis e comparáveis no tempo. Esta secção organiza esses blocos para suportar priorização diária de workout.",
     scenarioInfo: "O cenário altera o rácio de recuperação base através de dois choques: eficiência de cobrança e stress macro. Quando Monte Carlo está ativo, a aplicação estima um rácio adicional com várias simulações para mostrar dispersão provável.",
     chatInfo: "O chatbot usa o portfolio carregado, os KPIs calculados e uma amostra de linhas para responder. A resposta é gerada pelo modelo do Foundry, mas limitada ao contexto da carteira para manter explicações focadas e auditáveis.",
+    assetScore: "Asset Management Score",
+    diversificationHHI: "Diversificacao (HHI)",
+    concentrationRisk: "Risco de Concentracao",
+    severeDpdShare: "DPD Severo (181+)",
+    legalShare: "Parcela em Acao Legal",
+    restructuringShare: "Parcela Reestruturada",
   },
   en: {
     title: "NPL Portfolio Evaluator",
@@ -253,6 +302,8 @@ const I18N: Record<Language, I18nText> = {
     uploadFailed: "Upload failed",
     kpisFailed: "Failed to fetch KPIs",
     sectionKpi: "2) Key Metrics",
+    sectionExecutive: "2) Technical Asset Management Dashboard",
+    sectionExecutiveSubtitle: "Technical view of performance, risk, and concentration for operational portfolio prioritization.",
     noData: "No data yet. Upload a file first.",
     exposureTotal: "Total Exposure",
     principalOutstanding: "Outstanding Principal",
@@ -271,12 +322,12 @@ const I18N: Record<Language, I18nText> = {
     concentrationByRegion: "Concentration by Region",
     dpdBuckets: "DPD Buckets",
     portfolioStatus: "Portfolio Status",
-    sectionCroDashboard: "3) CRO Dashboard: Trend and Risk Pressure",
-    sectionCroSubtitle: "Executive CRO view with exposure trajectory, recovery trend, and deterioration indicators.",
+    sectionCroDashboard: "3) Technical Performance & Risk Cockpit",
+    sectionCroSubtitle: "Technical monitoring of exposure, recovery, severity, and concentration for operational prioritization.",
     exposureTrend: "Exposure Trend (rolling)",
     recoveryTrend: "Recovery Trend",
     riskPressure: "Risk Pressure Index",
-    croWatchlist: "CRO Reporting Watchlist",
+    croWatchlist: "Concentration Watchlist",
     expected12m: "Expected 12M",
     riskIndex: "Risk index",
     legalPressure: "Legal pressure",
@@ -285,6 +336,11 @@ const I18N: Record<Language, I18nText> = {
     alertMedium: "MEDIUM",
     alertLow: "LOW",
     sectionScenario: "4) Recovery Scenario Simulation",
+    methodLabel: "Modeling Technique",
+    methodNone: "Deterministic (no simulation)",
+    methodMonteCarlo: "Monte Carlo",
+    methodBootstrap: "Historical Bootstrap",
+    methodTriangular: "Triangular Distribution",
     collectionEfficiency: "Collection Efficiency (+)",
     macroStress: "Macro Stress (-)",
     monteCarlo: "Monte Carlo (1500 runs)",
@@ -292,6 +348,8 @@ const I18N: Record<Language, I18nText> = {
     scenarioFailed: "Scenario failed",
     baseRatio: "Base Ratio",
     scenarioRatio: "Scenario Ratio",
+    deterministicRatio: "Deterministic Ratio",
+    stochasticRatio: "Stochastic Ratio",
     impact: "Impact",
     baseRecovery: "Base Recovery",
     scenarioRecovery: "Scenario Recovery",
@@ -303,6 +361,11 @@ const I18N: Record<Language, I18nText> = {
     answerPanel: "Answer panel",
     recentQuestions: "Recent questions",
     recentAnswers: "Recent answers",
+    noQuestionHistory: "Previous questions will appear here.",
+    viewPreviousAnswer: "View answer",
+    hidePreviousAnswer: "Hide answer",
+    currentQuestion: "Current question",
+    currentAnswer: "Current answer",
     noAnswers: "Chatbot answers will appear here.",
     tableField: "Field",
     tableValue: "Value",
@@ -311,13 +374,20 @@ const I18N: Record<Language, I18nText> = {
     chatFailed: "Chatbot failed",
     uploadInfo: "The data quality score starts at 100% and is penalized for missing columns, duplicated IDs, unknown segments, and unsupported statuses. The portfolio ID is a technical identifier generated on upload to connect file, KPIs, and scenarios.",
     kpiInfo: "Total exposure, principal, interest, and LGD are aggregated directly from the uploaded portfolio. Predicted recovery comes from the local recovery engine and is combined with exposure to estimate recoverable value. Average DPD, buckets, concentrations, and status are distributions across valid NPL rows.",
-    croInfo: "This executive dashboard converts current KPIs into a trend and risk-pressure view. The Q-3, Q-2, and Q-1 points are rolling proxies to support CRO reporting; the 12M point projects the expected recovery effect on current exposure.",
-    croExposureInfo: "The exposure trend uses current exposure as the anchor and applies a simplified rolling historical profile to show expected reduction. The 12M point discounts current exposure by the expected 12-month recovery effect.",
-    croRecoveryInfo: "The recovery trend uses the current predicted recovery ratio as anchor and creates a simplified historical ramp to show improvement or deterioration. The 12M point incorporates the active scenario, when present, plus a prudent execution uplift.",
-    croRiskInfo: "The risk pressure index combines average LGD, legal-action share, and DPD severity. The formula is 45% LGD + 30% legal ratio + 25% DPD ratio, capped between 0 and 100.",
-    croWatchlistInfo: "The watchlist ranks segments, products, and regions by highest concentration. The higher the concentration, the higher the potential materiality for CRO reporting; the badge classifies it as low, medium, or high.",
+    croInfo: "This technical cockpit consolidates portfolio operating signals into four blocks: exposure, recovery, severity, and concentration. The goal is to support backlog triage, capacity allocation, and concentration-limit control.",
+    croExposureInfo: "The exposure curve uses current exposure as the anchor and a simplified rolling profile for trajectory tracking. The 12M point represents expected residual exposure after recovery effect.",
+    croRecoveryInfo: "The recovery curve uses the current predicted ratio and a simplified historical ramp to track acceleration or deceleration. The 12M point incorporates the active scenario when available.",
+    croRiskInfo: "The risk pressure index combines average LGD, legal-action share, and DPD severity. Formula: 45% LGD + 30% legal share + 25% DPD severity, capped between 0 and 100.",
+    croWatchlistInfo: "The watchlist ranks segment, product, and region by relative concentration. It is used to identify risk pockets and prioritize mitigation actions by concentration limit.",
+    bestPracticeInfo: "In institutional asset management, a technical dashboard should separate exposure, recovery, severity, and concentration blocks with traceable and comparable metrics over time. This section organizes those blocks to support day-to-day workout prioritization.",
     scenarioInfo: "The scenario adjusts the base recovery ratio through two shocks: collection efficiency and macro stress. When Monte Carlo is enabled, the app estimates an additional ratio from multiple simulations to show likely dispersion.",
     chatInfo: "The chatbot uses the uploaded portfolio, calculated KPIs, and a sample of rows to answer. The response is generated by the Foundry model but constrained to the portfolio context so explanations remain focused and auditable.",
+    assetScore: "Asset Management Score",
+    diversificationHHI: "Diversification (HHI)",
+    concentrationRisk: "Concentration Risk",
+    severeDpdShare: "Severe DPD (181+)",
+    legalShare: "Legal Action Share",
+    restructuringShare: "Restructured Share",
   },
 };
 
@@ -326,6 +396,8 @@ const API_BASE =
   (import.meta as { env?: { VITE_API_BASE?: string } }).env?.VITE_API_BASE ??
   "http://localhost:8000";
 
+const APP_VERSION_ID = "ui16";
+
 const fmt = (n: number, locale: string, decimals = 2) =>
   n.toLocaleString(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
@@ -333,10 +405,21 @@ const fmtEur = (n: number, locale: string) =>
   n.toLocaleString(locale, { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+const maxShare = (data: Record<string, number>) => Math.max(0, ...Object.values(data));
+const hhi = (data: Record<string, number>) => Object.values(data).reduce((acc, share) => acc + share * share, 0);
+const topShare = (data: Record<string, number>) => {
+  const [name = "-", share = 0] = Object.entries(data).sort((a, b) => b[1] - a[1])[0] ?? [];
+  return { name, share };
+};
 
 type ParsedTable = {
   headers: string[];
   rows: string[][];
+};
+
+type ChatTurn = {
+  question: string;
+  answer: string | null;
 };
 
 const hasMarkdownHints = (text: string) => /\|.+\||(^|\n)\s*(?:[-*]|\d+\.)\s+|#{1,6}\s+/.test(text);
@@ -413,9 +496,11 @@ function parseKeyValueTable(block: string, fieldLabel: string, valueLabel: strin
 }
 
 function MessageTable({ table }: { table: ParsedTable }) {
+  const isKeyValue = table.headers.length === 2;
+
   return (
-    <div className="assistant-table-wrap">
-      <table className="assistant-table">
+    <div className={`assistant-table-wrap ${isKeyValue ? "assistant-table-wrap-kv" : ""}`}>
+      <table className={`assistant-table ${isKeyValue ? "assistant-table-kv" : ""}`}>
         <thead>
           <tr>
             {table.headers.map((header) => (
@@ -494,6 +579,12 @@ function ConcentrationBar({ data, title }: { data: Record<string, number>; title
   );
 }
 
+function scoreTone(value: number) {
+  if (value >= 75) return "positive";
+  if (value >= 55) return "neutral";
+  return "negative";
+}
+
 function InfoLink({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <button type="button" className="info-link" onClick={onClick}>
@@ -514,49 +605,71 @@ function SectionHeader({ title, infoLabel, onInfo }: { title: string; infoLabel:
 function AssistantMessage({ text, fieldLabel, valueLabel }: { text: string; fieldLabel: string; valueLabel: string }) {
   const normalized = normalizeAssistantText(text);
   const blocks = normalized.split(/\n\s*\n/).filter(Boolean);
+  const sectionHeadingRegex = /^([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\s()/%,-]{2,70}):$/;
 
   return (
-    <div className="assistant-copy">
+    <div className="assistant-copy assistant-report">
       {blocks.map((block, index) => {
         const lines = block.split("\n").filter(Boolean);
         const isList = lines.every((line) => /^\s*(?:[-*]|\d+\.)\s+/.test(line));
         const isOrderedList = lines.every((line) => /^\s*\d+[\.)]\s+/.test(line));
         const markdownTable = parseMarkdownTable(block);
         const keyValueTable = markdownTable ? null : parseKeyValueTable(block, fieldLabel, valueLabel);
+        const headingMatch = lines.length === 1 ? lines[0].match(sectionHeadingRegex) : null;
 
         if (markdownTable) {
-          return <MessageTable key={index} table={markdownTable} />;
+          return (
+            <section key={index} className="assistant-block assistant-block-table">
+              <MessageTable table={markdownTable} />
+            </section>
+          );
         }
 
         if (keyValueTable) {
-          return <MessageTable key={index} table={keyValueTable} />;
+          return (
+            <section key={index} className="assistant-block assistant-block-table">
+              <MessageTable table={keyValueTable} />
+            </section>
+          );
         }
 
         if (isList) {
           if (isOrderedList) {
             return (
-              <ol key={index}>
-                {lines.map((line, lineIndex) => (
-                  <li key={lineIndex}>{line.replace(/^\s*\d+[\.)]\s+/, "")}</li>
-                ))}
-              </ol>
+              <section key={index} className="assistant-block assistant-block-list">
+                <ol>
+                  {lines.map((line, lineIndex) => (
+                    <li key={lineIndex}>{line.replace(/^\s*\d+[\.)]\s+/, "")}</li>
+                  ))}
+                </ol>
+              </section>
             );
           }
 
           return (
-            <ul key={index}>
-              {lines.map((line, lineIndex) => (
-                <li key={lineIndex}>{line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "")}</li>
-              ))}
-            </ul>
+            <section key={index} className="assistant-block assistant-block-list">
+              <ul>
+                {lines.map((line, lineIndex) => (
+                  <li key={lineIndex}>{line.replace(/^\s*(?:[-*]|\d+\.)\s+/, "")}</li>
+                ))}
+              </ul>
+            </section>
           );
         }
 
-        if (lines.length === 1 && /^([A-ZÀ-Ý].{1,70}):$/.test(lines[0])) {
-          return <h4 key={index}>{lines[0].replace(/:$/, "")}</h4>;
+        if (headingMatch) {
+          return (
+            <section key={index} className="assistant-block assistant-block-heading">
+              <h4>{headingMatch[1]}</h4>
+            </section>
+          );
         }
 
-        return <p key={index}>{lines.join("\n")}</p>;
+        return (
+          <section key={index} className="assistant-block assistant-block-text">
+            <p>{lines.join("\n")}</p>
+          </section>
+        );
       })}
     </div>
   );
@@ -571,11 +684,12 @@ export default function App() {
   const [scenarioResult, setScenarioResult] = useState<ScenarioResponse | null>(null);
   const [collectionDelta, setCollectionDelta] = useState(0.05);
   const [macroDelta, setMacroDelta] = useState(0.02);
-  const [useMonteCarlo, setUseMonteCarlo] = useState(true);
+  const [simulationMethod, setSimulationMethod] = useState<SimulationMethod>("monte_carlo");
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeInfo, setActiveInfo] = useState<InfoKey | null>(null);
+  const [expandedHistoryTurn, setExpandedHistoryTurn] = useState<number | null>(null);
 
   const t = I18N[language];
   const locale = language === "pt" ? "pt-PT" : "en-US";
@@ -583,6 +697,7 @@ export default function App() {
   const infoMap: Record<InfoKey, string> = {
     upload: t.uploadInfo,
     kpi: t.kpiInfo,
+    bestPractice: t.bestPracticeInfo,
     cro: t.croInfo,
     croExposure: t.croExposureInfo,
     croRecovery: t.croRecoveryInfo,
@@ -602,8 +717,35 @@ export default function App() {
     return Object.entries(kpis.status_breakdown);
   }, [kpis]);
 
-  const questionMessages = useMemo(() => messages.filter((message) => message.role === "user"), [messages]);
-  const answerMessages = useMemo(() => messages.filter((message) => message.role === "assistant"), [messages]);
+  const chatTurns = useMemo(() => {
+    const turns: ChatTurn[] = [];
+
+    for (const message of messages) {
+      if (message.role === "user") {
+        turns.push({ question: message.text, answer: null });
+        continue;
+      }
+
+      if (turns.length === 0) {
+        continue;
+      }
+
+      const lastTurn = turns[turns.length - 1];
+      if (lastTurn.answer === null) {
+        lastTurn.answer = message.text;
+      }
+    }
+
+    return turns;
+  }, [messages]);
+
+  const currentTurnIndex = chatTurns.length - 1;
+  const currentTurn = currentTurnIndex >= 0 ? chatTurns[currentTurnIndex] : null;
+  const historyTurns = chatTurns.slice(0, -1).map((turn, index) => ({ ...turn, turnIndex: index })).reverse();
+
+  useEffect(() => {
+    setExpandedHistoryTurn(null);
+  }, [messages.length]);
 
   const croDashboard = useMemo(() => {
     if (!kpis) return null;
@@ -663,6 +805,71 @@ export default function App() {
     };
   }, [kpis, scenarioResult, language]);
 
+  const executiveDashboard = useMemo(() => {
+    if (!kpis) return null;
+
+    const severeCount = (kpis.dpd_buckets["181-360"] ?? 0) + (kpis.dpd_buckets["361-720"] ?? 0) + (kpis.dpd_buckets["720+"] ?? 0);
+    const severeDpdShare = kpis.npl_count ? severeCount / kpis.npl_count : 0;
+    const legalShare = kpis.npl_count ? kpis.legal_count / kpis.npl_count : 0;
+    const restructuringShare = kpis.npl_count ? kpis.restructured_count / kpis.npl_count : 0;
+
+    const concentrationRisk = Math.max(
+      maxShare(kpis.segment_concentration),
+      maxShare(kpis.product_concentration),
+      maxShare(kpis.region_concentration),
+    );
+
+    const topSegment = topShare(kpis.segment_concentration);
+    const topProduct = topShare(kpis.product_concentration);
+    const topRegion = topShare(kpis.region_concentration);
+
+    const diversificationHhi = (hhi(kpis.segment_concentration) + hhi(kpis.product_concentration) + hhi(kpis.region_concentration)) / 3;
+    const recoveryCoverage = kpis.total_exposure > 0 ? kpis.estimated_recovery_amount / kpis.total_exposure : 0;
+    const expectedLossAmount = kpis.total_exposure * kpis.lgd_mean;
+    const recoveryGapAmount = Math.max(kpis.total_exposure - kpis.estimated_recovery_amount, 0);
+    const riskPressure = clamp(kpis.lgd_mean * 0.5 + severeDpdShare * 0.3 + legalShare * 0.2);
+    const qualityScore = uploadResult?.quality_score ?? 0.8;
+
+    const assetScore =
+      100 *
+      clamp(
+        0.25 * kpis.predicted_recovery_ratio +
+          0.2 * (1 - kpis.lgd_mean) +
+          0.15 * (1 - severeDpdShare) +
+          0.15 * (1 - legalShare) +
+          0.15 * (1 - concentrationRisk) +
+          0.1 * qualityScore,
+      );
+
+    return {
+      severeDpdShare,
+      legalShare,
+      restructuringShare,
+      concentrationRisk,
+      diversificationHhi,
+      recoveryCoverage,
+      expectedLossAmount,
+      recoveryGapAmount,
+      riskPressure,
+      topSegment,
+      topProduct,
+      topRegion,
+      assetScore,
+      scoreTone: scoreTone(assetScore),
+    };
+  }, [kpis, uploadResult]);
+
+  const simulationMethodLabel = useMemo(() => {
+    const labels: Record<SimulationMethod, string> = {
+      none: t.methodNone,
+      monte_carlo: t.methodMonteCarlo,
+      bootstrap: t.methodBootstrap,
+      triangular: t.methodTriangular,
+    };
+
+    return labels[simulationMethod];
+  }, [simulationMethod, t]);
+
   async function handleUpload(e: FormEvent) {
     e.preventDefault();
     if (!file) return;
@@ -710,7 +917,9 @@ export default function App() {
           portfolio_id: portfolioId,
           collection_efficiency_delta: collectionDelta,
           macro_stress_delta: macroDelta,
-          use_monte_carlo: useMonteCarlo,
+          use_monte_carlo: simulationMethod === "monte_carlo",
+          language: chatLanguage,
+          simulation_method: simulationMethod,
         }),
       });
       const data: ScenarioResponse = await response.json();
@@ -757,7 +966,9 @@ export default function App() {
           <div className="header-main">
             <div className="brand-copy">
               <div>
-                <h1>{t.title}</h1>
+                <h1>
+                  {t.title} <span className="version-pill">Version ID: {APP_VERSION_ID}</span>
+                </h1>
                 <p>{t.subtitle}</p>
               </div>
             </div>
@@ -819,6 +1030,96 @@ export default function App() {
       </section>
 
       {/* ── 2) KPIs ── */}
+      {kpis && executiveDashboard && (
+        <section className="panel panel-executive">
+          <SectionHeader title={t.sectionExecutive} infoLabel={t.learnMore} onInfo={() => setActiveInfo("bestPractice")} />
+          <p className="muted panel-intro">{t.sectionExecutiveSubtitle}</p>
+
+          <div className="tech-kpi-grid">
+            <div className="card tech-kpi-card">
+              <label>{t.exposureTotal}</label>
+              <strong>{fmtEur(kpis.total_exposure, locale)}</strong>
+            </div>
+            <div className="card tech-kpi-card">
+              <label>{t.estimatedRecovery}</label>
+              <strong>{fmtEur(kpis.estimated_recovery_amount, locale)}</strong>
+              <span className="hint-small">{(executiveDashboard.recoveryCoverage * 100).toFixed(1)}% {language === "pt" ? "de cobertura" : "coverage"}</span>
+            </div>
+            <div className="card tech-kpi-card">
+              <label>{language === "pt" ? "Perda Esperada" : "Expected Loss"}</label>
+              <strong>{fmtEur(executiveDashboard.expectedLossAmount, locale)}</strong>
+            </div>
+            <div className="card tech-kpi-card">
+              <label>{language === "pt" ? "Gap de Recuperacao" : "Recovery Gap"}</label>
+              <strong>{fmtEur(executiveDashboard.recoveryGapAmount, locale)}</strong>
+            </div>
+          </div>
+
+          <div className="tech-ratio-grid">
+            <div className="card tech-ratio-card">
+              <label>{t.assetScore}</label>
+              <strong>{executiveDashboard.assetScore.toFixed(1)} / 100</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.predictedRecovery}</label>
+              <strong>{(kpis.predicted_recovery_ratio * 100).toFixed(2)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.lgdMean}</label>
+              <strong>{(kpis.lgd_mean * 100).toFixed(2)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.severeDpdShare}</label>
+              <strong>{(executiveDashboard.severeDpdShare * 100).toFixed(1)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.legalShare}</label>
+              <strong>{(executiveDashboard.legalShare * 100).toFixed(1)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.restructuringShare}</label>
+              <strong>{(executiveDashboard.restructuringShare * 100).toFixed(1)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.concentrationRisk}</label>
+              <strong>{(executiveDashboard.concentrationRisk * 100).toFixed(1)}%</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.diversificationHHI}</label>
+              <strong>{executiveDashboard.diversificationHhi.toFixed(3)}</strong>
+            </div>
+            <div className="card tech-ratio-card">
+              <label>{t.riskPressure}</label>
+              <strong>{(executiveDashboard.riskPressure * 100).toFixed(1)} / 100</strong>
+            </div>
+          </div>
+
+          <div className="tech-concentration-grid">
+            <div className="card tech-concentration-card">
+              <label>{t.concentrationBySegment}</label>
+              <div className="tech-concentration-row">
+                <strong>{executiveDashboard.topSegment.name}</strong>
+                <span>{(executiveDashboard.topSegment.share * 100).toFixed(1)}%</span>
+              </div>
+            </div>
+            <div className="card tech-concentration-card">
+              <label>{t.concentrationByProduct}</label>
+              <div className="tech-concentration-row">
+                <strong>{executiveDashboard.topProduct.name}</strong>
+                <span>{(executiveDashboard.topProduct.share * 100).toFixed(1)}%</span>
+              </div>
+            </div>
+            <div className="card tech-concentration-card">
+              <label>{t.concentrationByRegion}</label>
+              <div className="tech-concentration-row">
+                <strong>{executiveDashboard.topRegion.name}</strong>
+                <span>{(executiveDashboard.topRegion.share * 100).toFixed(1)}%</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       <section className="panel">
         <SectionHeader title={t.sectionKpi} infoLabel={t.learnMore} onInfo={() => setActiveInfo("kpi")} />
         {!kpis && <p className="muted">{t.noData}</p>}
@@ -911,16 +1212,41 @@ export default function App() {
         )}
       </section>
 
-      {/* ── 3) CRO Dashboard ── */}
+      {/* ── 3) Asset Management Dashboard ── */}
       {kpis && croDashboard && (
-        <section className="panel">
+        <section className="panel panel-asset-dashboard">
           <SectionHeader title={t.sectionCroDashboard} infoLabel={t.learnMore} onInfo={() => setActiveInfo("cro")} />
           <p className="muted panel-intro">{t.sectionCroSubtitle}</p>
+
+          <div className="am-summary-strip am-summary-strip-tech">
+            <div className="am-summary-item">
+              <span className="eyebrow">{language === "pt" ? "Exposicao" : "Exposure"}</span>
+              <strong>{fmtEur(croDashboard.expected12mExposure, locale)}</strong>
+              <p>{t.expected12m}</p>
+            </div>
+            <div className="am-summary-item">
+              <span className="eyebrow">{language === "pt" ? "Recuperacao" : "Recovery"}</span>
+              <strong>{(kpis.predicted_recovery_ratio * 100).toFixed(2)}%</strong>
+              <p>{t.predictedRecovery}</p>
+            </div>
+            <div className="am-summary-item">
+              <span className="eyebrow">{language === "pt" ? "Severidade" : "Severity"}</span>
+              <strong>{(croDashboard.riskIndex * 100).toFixed(1)} / 100</strong>
+              <p>{t.riskIndex}</p>
+            </div>
+            <div className="am-summary-item">
+              <span className="eyebrow">{language === "pt" ? "Legal" : "Legal"}</span>
+              <strong>{(croDashboard.legalRatio * 100).toFixed(1)}%</strong>
+              <p>{t.legalPressure}</p>
+            </div>
+          </div>
 
           <div className="trend-grid">
             <div className="card trend-card">
               <div className="label-row">
-                <label>{t.exposureTrend}</label>
+                <div>
+                  <label>{t.exposureTrend}</label>
+                </div>
                 <InfoLink onClick={() => setActiveInfo("croExposure")} label={t.learnMore} />
               </div>
               <TrendLine points={croDashboard.exposureTrend} />
@@ -932,7 +1258,9 @@ export default function App() {
 
             <div className="card trend-card">
               <div className="label-row">
-                <label>{t.recoveryTrend}</label>
+                <div>
+                  <label>{t.recoveryTrend}</label>
+                </div>
                 <InfoLink onClick={() => setActiveInfo("croRecovery")} label={t.learnMore} />
               </div>
               <TrendLine
@@ -946,7 +1274,9 @@ export default function App() {
 
             <div className="card risk-card">
               <div className="label-row">
-                <label>{t.riskPressure}</label>
+                <div>
+                  <label>{t.riskPressure}</label>
+                </div>
                 <InfoLink onClick={() => setActiveInfo("croRisk")} label={t.learnMore} />
               </div>
               <div className="risk-meter">
@@ -976,6 +1306,7 @@ export default function App() {
               {croDashboard.watchlist.map((item) => {
                 const level = item.share >= 0.2 ? t.alertHigh : item.share >= 0.12 ? t.alertMedium : t.alertLow;
                 const badgeClass = item.share >= 0.2 ? "badge-high" : item.share >= 0.12 ? "badge-medium" : "badge-low";
+
                 return (
                   <div key={`${item.pillar}-${item.name}`} className="watch-item">
                     <div>
@@ -994,62 +1325,110 @@ export default function App() {
         </section>
       )}
 
-      {/* ── 3) Cenarios ── */}
-      <section className="panel">
+      {/* ── 4) Cenarios ── */}
+      <section className="panel panel-scenario-lab">
         <SectionHeader title={t.sectionScenario} infoLabel={t.learnMore} onInfo={() => setActiveInfo("scenario")} />
-        <div className="grid-scenario">
-          <label>
-            {t.collectionEfficiency}
-            <input type="number" step="0.01" min="-1" max="1" value={collectionDelta} onChange={(e) => setCollectionDelta(Number(e.target.value))} />
-            <span className="hint-small">{(collectionDelta * 100).toFixed(0)}%</span>
-          </label>
-          <label>
-            {t.macroStress}
-            <input type="number" step="0.01" min="0" max="1" value={macroDelta} onChange={(e) => setMacroDelta(Number(e.target.value))} />
-            <span className="hint-small">{(macroDelta * 100).toFixed(0)}%</span>
-          </label>
-          <label className="checkbox-label">
-            <input type="checkbox" checked={useMonteCarlo} onChange={(e) => setUseMonteCarlo(e.target.checked)} />
-            {t.monteCarlo}
-          </label>
-          <button onClick={runScenario} disabled={!portfolioId || loading}>
-            {t.simulate}
-          </button>
-        </div>
-        {scenarioResult && (
-          <div className="grid scenario-results">
-            <div className="card">
-              <label>{t.baseRatio}</label>
-              <strong>{(scenarioResult.base_recovery_ratio * 100).toFixed(2)}%</strong>
+        <p className="muted panel-intro">
+          {language === "pt"
+            ? "Configure a técnica de modelação e os choques operacionais para testar a resiliência da carteira."
+            : "Configure the modeling technique and operating shocks to test portfolio resilience."}
+        </p>
+        <div className="scenario-layout">
+          <div className="scenario-control-panel">
+            <div className="scenario-method-card">
+              <span className="eyebrow">{t.methodLabel}</span>
+              <select value={simulationMethod} onChange={(e) => setSimulationMethod(e.target.value as SimulationMethod)}>
+                <option value="none">{t.methodNone}</option>
+                <option value="monte_carlo">{t.methodMonteCarlo}</option>
+                <option value="bootstrap">{t.methodBootstrap}</option>
+                <option value="triangular">{t.methodTriangular}</option>
+              </select>
+              <p className="hint-small">{simulationMethodLabel}</p>
+              <p className="scenario-method-note">
+                {language === "pt"
+                  ? "Monte Carlo e bootstrap ajudam a testar dispersão; o modo determinístico serve como base de comparação direta."
+                  : "Monte Carlo and bootstrap help test dispersion; deterministic mode serves as the direct reference case."}
+              </p>
             </div>
-            <div className="card">
-              <label>{t.scenarioRatio}</label>
-              <strong className={scenarioResult.impact >= 0 ? "positive" : "negative"}>
-                {(scenarioResult.scenario_recovery_ratio * 100).toFixed(2)}%
-              </strong>
+
+            <div className="grid-scenario">
+              <label>
+                {t.collectionEfficiency}
+                <input type="number" step="0.01" min="-1" max="1" value={collectionDelta} onChange={(e) => setCollectionDelta(Number(e.target.value))} />
+                <span className="hint-small">{(collectionDelta * 100).toFixed(0)}%</span>
+              </label>
+              <label>
+                {t.macroStress}
+                <input type="number" step="0.01" min="0" max="1" value={macroDelta} onChange={(e) => setMacroDelta(Number(e.target.value))} />
+                <span className="hint-small">{(macroDelta * 100).toFixed(0)}%</span>
+              </label>
             </div>
-            {scenarioResult.monte_carlo_recovery_ratio !== null && (
-              <div className="card">
-                <label>Monte Carlo</label>
-                <strong>{(scenarioResult.monte_carlo_recovery_ratio * 100).toFixed(2)}%</strong>
+
+            <button className="scenario-run-btn" onClick={runScenario} disabled={!portfolioId || loading}>
+              {t.simulate}
+            </button>
+          </div>
+
+          {scenarioResult && (
+            <div className="scenario-output-shell">
+              <div className={`scenario-impact-banner ${scenarioResult.impact >= 0 ? "scenario-impact-positive" : "scenario-impact-negative"}`}>
+                <span className="eyebrow">{t.impact}</span>
+                <strong>{scenarioResult.impact >= 0 ? "+" : ""}{(scenarioResult.impact * 100).toFixed(2)}pp</strong>
+              </div>
+              <div className="grid scenario-results">
+                <div className="card scenario-result-card">
+                  <label>{t.baseRatio}</label>
+                  <strong>{(scenarioResult.base_recovery_ratio * 100).toFixed(2)}%</strong>
+                </div>
+                <div className="card scenario-result-card">
+                  <label>{t.deterministicRatio}</label>
+                  <strong>{(scenarioResult.deterministic_recovery_ratio * 100).toFixed(2)}%</strong>
+                </div>
+                <div className="card scenario-result-card scenario-result-card-featured">
+                  <label>{t.scenarioRatio}</label>
+                  <strong className={scenarioResult.impact >= 0 ? "positive" : "negative"}>
+                    {(scenarioResult.scenario_recovery_ratio * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                {scenarioResult.stochastic_recovery_ratio !== null && (
+                  <div className="card scenario-result-card">
+                    <label>{t.stochasticRatio} ({scenarioResult.simulation_method})</label>
+                    <strong>{(scenarioResult.stochastic_recovery_ratio * 100).toFixed(2)}%</strong>
+                  </div>
+                )}
+                <div className="card scenario-result-card">
+                  <label>{t.baseRecovery}</label>
+                  <strong>{fmtEur(scenarioResult.estimated_recovery_base, locale)}</strong>
+                </div>
+                <div className="card scenario-result-card">
+                  <label>{t.scenarioRecovery}</label>
+                  <strong>{fmtEur(scenarioResult.estimated_recovery_scenario, locale)}</strong>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="scenario-insight-panel">
+            <span className="eyebrow">{language === "pt" ? "Leitura de Steering" : "Steering Readout"}</span>
+            <strong>{language === "pt" ? "Analise automatica do cenario" : "Automated scenario analysis"}</strong>
+            {!scenarioResult && (
+              <p className="scenario-side-note">
+                {language === "pt"
+                  ? "Ao clicar em Simular, este painel gera automaticamente uma analise do cenario com recomendacoes de steering."
+                  : "When you click Simulate, this panel automatically generates a scenario analysis with steering recommendations."}
+              </p>
+            )}
+            {scenarioResult?.steering_readout && (
+              <div className="scenario-readout-box">
+                <AssistantMessage
+                  text={scenarioResult.steering_readout}
+                  fieldLabel={t.tableField}
+                  valueLabel={t.tableValue}
+                />
               </div>
             )}
-            <div className="card">
-              <label>{t.impact}</label>
-              <strong className={scenarioResult.impact >= 0 ? "positive" : "negative"}>
-                {scenarioResult.impact >= 0 ? "+" : ""}{(scenarioResult.impact * 100).toFixed(2)}pp
-              </strong>
-            </div>
-            <div className="card">
-              <label>{t.baseRecovery}</label>
-              <strong>{fmtEur(scenarioResult.estimated_recovery_base, locale)}</strong>
-            </div>
-            <div className="card">
-              <label>{t.scenarioRecovery}</label>
-              <strong>{fmtEur(scenarioResult.estimated_recovery_scenario, locale)}</strong>
-            </div>
           </div>
-        )}
+        </div>
       </section>
 
       {/* ── 5) Chatbot ── */}
@@ -1080,29 +1459,56 @@ export default function App() {
               </button>
             </div>
             <div className="chat-box chat-history-box">
-              {questionMessages.length === 0 && <p className="muted">{t.chatEmpty}</p>}
-              {questionMessages.map((message, idx) => (
-                <div key={idx} className="msg user chat-history-item">
-                  <b>{t.you}</b>
-                  <span>{message.text}</span>
+              {currentTurn && (
+                <div className="msg user chat-history-item current-item">
+                  <b>{t.currentQuestion}</b>
+                  <span>{currentTurn.question}</span>
                 </div>
-              ))}
+              )}
+
+              {historyTurns.length === 0 && <p className="muted">{currentTurn ? t.noQuestionHistory : t.chatEmpty}</p>}
+
+              {historyTurns.map((turn) => {
+                const isExpanded = expandedHistoryTurn === turn.turnIndex;
+
+                return (
+                  <div key={`${turn.turnIndex}-${turn.question}`} className="msg user chat-history-item">
+                    <b>{t.you}</b>
+                    <span>{turn.question}</span>
+                    {turn.answer && (
+                      <button
+                        type="button"
+                        className="history-answer-link"
+                        onClick={() => setExpandedHistoryTurn(isExpanded ? null : turn.turnIndex)}
+                      >
+                        {isExpanded ? t.hidePreviousAnswer : t.viewPreviousAnswer}
+                      </button>
+                    )}
+                    {isExpanded && turn.answer && (
+                      <div className="history-answer-preview">
+                        <b>{t.assistant}</b>
+                        <AssistantMessage text={turn.answer} fieldLabel={t.tableField} valueLabel={t.tableValue} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
           <div className="chat-column chat-answer-panel">
             <div className="chat-column-head">
               <h3>{t.answerPanel}</h3>
-              <span className="hint-small">{t.recentAnswers}</span>
+              <span className="hint-small">{t.currentAnswer}</span>
             </div>
             <div className="chat-box chat-answer-box">
-              {answerMessages.length === 0 && <p className="muted">{t.noAnswers}</p>}
-              {answerMessages.map((message, idx) => (
-                <div key={idx} className="msg assistant">
+              {!currentTurn?.answer && <p className="muted">{t.noAnswers}</p>}
+              {currentTurn?.answer && (
+                <div className="msg assistant">
                   <b>{t.assistant}</b>
-                  <AssistantMessage text={message.text} fieldLabel={t.tableField} valueLabel={t.tableValue} />
+                  <AssistantMessage text={currentTurn.answer} fieldLabel={t.tableField} valueLabel={t.tableValue} />
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>

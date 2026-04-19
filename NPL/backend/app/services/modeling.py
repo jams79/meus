@@ -115,6 +115,45 @@ def monte_carlo_scenario(base_ratio: float, volatility: float = 0.08, runs: int 
     return float(np.mean(clipped))
 
 
+def bootstrap_scenario(
+    base_ratio: float,
+    collection_efficiency_delta: float,
+    macro_stress_delta: float,
+    runs: int = 1500,
+) -> float:
+    if runs <= 10:
+        runs = 10
+
+    net_center = collection_efficiency_delta - macro_stress_delta
+    empirical_shocks = np.array([-0.09, -0.06, -0.04, -0.02, 0.00, 0.01, 0.03, 0.05, 0.08])
+    sampled = np.random.choice(empirical_shocks, size=runs, replace=True)
+    draws = base_ratio * (1.0 + net_center + sampled)
+    clipped = np.clip(draws, 0.0, 1.0)
+    return float(np.mean(clipped))
+
+
+def triangular_scenario(
+    base_ratio: float,
+    collection_efficiency_delta: float,
+    macro_stress_delta: float,
+    downside: float = 0.14,
+    upside: float = 0.08,
+    runs: int = 1500,
+) -> float:
+    if runs <= 10:
+        runs = 10
+
+    mode = apply_recovery_scenario(base_ratio, collection_efficiency_delta, macro_stress_delta)
+    low = np.clip(mode * (1.0 - downside), 0.0, 1.0)
+    high = np.clip(mode * (1.0 + upside), 0.0, 1.0)
+    if low >= high:
+        return float(mode)
+
+    draws = np.random.triangular(left=low, mode=mode, right=high, size=runs)
+    clipped = np.clip(draws, 0.0, 1.0)
+    return float(np.mean(clipped))
+
+
 def lgd_stats(df: pd.DataFrame) -> dict[str, float]:
     if "LGD" not in df.columns:
         return {}

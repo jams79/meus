@@ -16,7 +16,7 @@ from app.schemas import (
     ScenarioResponse,
     UploadResponse,
 )
-from app.services.chat import answer_question
+from app.services.chat import answer_question, generate_scenario_steering_readout
 from app.services.data_processing import (
     data_quality_report,
     product_concentration,
@@ -28,10 +28,12 @@ from app.services.data_processing import (
 )
 from app.services.modeling import (
     apply_recovery_scenario,
+    bootstrap_scenario,
     dpd_buckets,
     lgd_stats,
     monte_carlo_scenario,
     predict_recovery_ratio,
+    triangular_scenario,
 )
 from app.services.store import PORTFOLIO_STORE, PortfolioData
 
@@ -149,14 +151,57 @@ def scenario(request: ScenarioRequest) -> ScenarioResponse:
     total_exposure = portfolio.total_exposure
 
     deterministic = apply_recovery_scenario(base_ratio, request.collection_efficiency_delta, request.macro_stress_delta)
-    stochastic = monte_carlo_scenario(deterministic) if request.use_monte_carlo else None
+
+    method = (request.simulation_method or "monte_carlo").strip().lower()
+    if method not in {"none", "monte_carlo", "bootstrap", "triangular"}:
+        method = "monte_carlo"
+
+    if request.use_monte_carlo and method == "none":
+        method = "monte_carlo"
+
+    stochastic = None
+    if method == "monte_carlo":
+        stochastic = monte_carlo_scenario(deterministic)
+    elif method == "bootstrap":
+        stochastic = bootstrap_scenario(
+            base_ratio=base_ratio,
+            collection_efficiency_delta=request.collection_efficiency_delta,
+            macro_stress_delta=request.macro_stress_delta,
+        )
+    elif method == "triangular":
+        stochastic = triangular_scenario(
+            base_ratio=base_ratio,
+            collection_efficiency_delta=request.collection_efficiency_delta,
+            macro_stress_delta=request.macro_stress_delta,
+        )
 
     scenario_ratio = stochastic if stochastic is not None else deterministic
+    kpi_payload = get_kpis(request.portfolio_id).model_dump()
+    steering_readout = generate_scenario_steering_readout(
+        language=request.language,
+        kpis=kpi_payload,
+        simulation={
+            "simulation_method": method,
+            "base_recovery_ratio": base_ratio,
+            "deterministic_recovery_ratio": deterministic,
+            "scenario_recovery_ratio": scenario_ratio,
+            "stochastic_recovery_ratio": stochastic,
+            "impact": scenario_ratio - base_ratio,
+            "estimated_recovery_base": total_exposure * base_ratio,
+            "estimated_recovery_scenario": total_exposure * scenario_ratio,
+            "collection_efficiency_delta": request.collection_efficiency_delta,
+            "macro_stress_delta": request.macro_stress_delta,
+        },
+    )
 
     return ScenarioResponse(
         portfolio_id=request.portfolio_id,
+        simulation_method=method,
+        steering_readout=steering_readout,
         base_recovery_ratio=round(base_ratio, 4),
+        deterministic_recovery_ratio=round(deterministic, 4),
         scenario_recovery_ratio=round(scenario_ratio, 4),
+        stochastic_recovery_ratio=round(stochastic, 4) if stochastic is not None else None,
         monte_carlo_recovery_ratio=round(stochastic, 4) if stochastic is not None else None,
         impact=round(scenario_ratio - base_ratio, 4),
         estimated_recovery_base=round(total_exposure * base_ratio, 2),

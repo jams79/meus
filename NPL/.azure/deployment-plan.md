@@ -1,6 +1,6 @@
 # Deployment Plan
 
-Status: Ready for Validation
+Status: Validated
 
 ## 1. Context
 - Goal: Build a cloud-first NPL portfolio evaluation app with upload, KPIs, recovery-ratio prediction, and GPT-5.4-mini chatbot for Q&A and recovery scenarios.
@@ -41,7 +41,12 @@ Status: Ready for Validation
 5. Implement frontend dashboards and chat UI.
 6. Add Dockerfiles, runtime config frontend, and Azure Container Apps infrastructure.
 
-## 7. Validation Checklist
+## 7. Validation Proof
+- 2026-04-19 12:45:56 +01:00 - `az bicep build --file .\infra\bicep\main.bicep` -> `BICEP_EXIT:0`
+- 2026-04-19 12:46:08 +01:00 - `npm.cmd run build` in `frontend/` -> success (`vite build` completed, production bundle emitted)
+- 2026-04-19 12:45:56 +01:00 - `azd version` unavailable in local environment (`azd` not installed), so validation proceeded with direct Bicep compile plus application build verification for the existing Container Apps rollout path.
+
+## 8. Validation Checklist
 - Data contract and validation tests.
 - API smoke tests.
 - Frontend build checks.
@@ -49,7 +54,7 @@ Status: Ready for Validation
 - Bicep compile / what-if.
 - Azure identity and role assignment validation.
 
-## 8. Deployment Readiness
+## 9. Deployment Readiness
 - Target subscription: `5ab5515c-6677-44e8-8a2c-50a5a6087286`
 - Target location: `westeurope`
 - Target environment: `prod`
