@@ -362,8 +362,21 @@ button:disabled {
   line-height: 1.55;
 }
 
+.assistant-copy h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: #ffb3b6;
+  letter-spacing: 0.02em;
+}
+
 .assistant-copy ul {
   padding-left: 18px;
+}
+
+.assistant-copy ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  line-height: 1.55;
 }
 
 .assistant-copy li {

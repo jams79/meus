@@ -339,6 +339,33 @@ type ParsedTable = {
   rows: string[][];
 };
 
+const hasMarkdownHints = (text: string) => /\|.+\||(^|\n)\s*(?:[-*]|\d+\.)\s+|#{1,6}\s+/.test(text);
+
+function normalizeAssistantText(raw: string): string {
+  let text = raw.replace(/\r\n/g, "\n").replace(/\t/g, " ").trim();
+
+  if (!text) {
+    return "";
+  }
+
+  if (!hasMarkdownHints(text)) {
+    text = text
+      .replace(/\s+(?=(?:\d+\)|\d+\.)\s+)/g, "\n")
+      .replace(/\s+(?=(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9\s()/%-]{3,40}:)\s)/g, "\n")
+      .replace(/;\s+(?=[A-ZÀ-Ý])/g, ";\n")
+      .replace(/([.!?])\s+(?=[A-ZÀ-Ý])/g, "$1\n\n");
+  }
+
+  // Keep the content readable by avoiding excessively long wrapped lines.
+  text = text
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+
+  return text;
+}
+
 const parsePipeCells = (line: string) => {
   const trimmed = line.trim();
   const normalized = trimmed.replace(/^\|/, "").replace(/\|$/, "");
@@ -371,7 +398,7 @@ function parseKeyValueTable(block: string, fieldLabel: string, valueLabel: strin
   }
 
   const pairs = lines
-    .map((line) => line.match(/^([^:]{1,120}):\s+(.+)$/))
+    .map((line) => line.match(/^([^:=]{1,120})\s*[:=]\s+(.+)$/))
     .filter((match): match is RegExpMatchArray => Boolean(match))
     .map((match) => [match[1].trim(), match[2].trim()]);
 
@@ -485,13 +512,15 @@ function SectionHeader({ title, infoLabel, onInfo }: { title: string; infoLabel:
 }
 
 function AssistantMessage({ text, fieldLabel, valueLabel }: { text: string; fieldLabel: string; valueLabel: string }) {
-  const blocks = text.split(/\n\s*\n/).filter(Boolean);
+  const normalized = normalizeAssistantText(text);
+  const blocks = normalized.split(/\n\s*\n/).filter(Boolean);
 
   return (
     <div className="assistant-copy">
       {blocks.map((block, index) => {
         const lines = block.split("\n").filter(Boolean);
         const isList = lines.every((line) => /^\s*(?:[-*]|\d+\.)\s+/.test(line));
+        const isOrderedList = lines.every((line) => /^\s*\d+[\.)]\s+/.test(line));
         const markdownTable = parseMarkdownTable(block);
         const keyValueTable = markdownTable ? null : parseKeyValueTable(block, fieldLabel, valueLabel);
 
@@ -504,6 +533,16 @@ function AssistantMessage({ text, fieldLabel, valueLabel }: { text: string; fiel
         }
 
         if (isList) {
+          if (isOrderedList) {
+            return (
+              <ol key={index}>
+                {lines.map((line, lineIndex) => (
+                  <li key={lineIndex}>{line.replace(/^\s*\d+[\.)]\s+/, "")}</li>
+                ))}
+              </ol>
+            );
+          }
+
           return (
             <ul key={index}>
               {lines.map((line, lineIndex) => (
@@ -511,6 +550,10 @@ function AssistantMessage({ text, fieldLabel, valueLabel }: { text: string; fiel
               ))}
             </ul>
           );
+        }
+
+        if (lines.length === 1 && /^([A-ZÀ-Ý].{1,70}):$/.test(lines[0])) {
+          return <h4 key={index}>{lines[0].replace(/:$/, "")}</h4>;
         }
 
         return <p key={index}>{lines.join("\n")}</p>;
