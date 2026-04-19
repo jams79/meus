@@ -1,0 +1,19 @@
+name: npl-portfolio-evaluator
+metadata:
+  template: custom
+services:
+  backend:
+    project: ./backend
+    language: py
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+  frontend:
+    project: ./frontend
+    language: js
+    host: containerapp
+    docker:
+      path: ./Dockerfile
+infra:
+  provider: bicep
+  path: ./infra/bicep
