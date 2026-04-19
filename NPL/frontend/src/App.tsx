@@ -133,6 +133,13 @@ type I18nText = {
   chatEmpty: string;
   you: string;
   assistant: string;
+  questionPanel: string;
+  answerPanel: string;
+  recentQuestions: string;
+  recentAnswers: string;
+  noAnswers: string;
+  tableField: string;
+  tableValue: string;
   chatPlaceholder: string;
   send: string;
   chatFailed: string;
@@ -210,6 +217,13 @@ const I18N: Record<Language, I18nText> = {
     chatEmpty: "Faça upload de uma carteira para começar a fazer perguntas.",
     you: "Tu",
     assistant: "Assistente",
+    questionPanel: "Painel de perguntas",
+    answerPanel: "Painel de respostas",
+    recentQuestions: "Perguntas recentes",
+    recentAnswers: "Respostas recentes",
+    noAnswers: "As respostas do chatbot vão aparecer aqui.",
+    tableField: "Campo",
+    tableValue: "Valor",
     chatPlaceholder: "Ex: Qual o segmento com maior risco? Qual a exposicao em acao legal?",
     send: "Enviar",
     chatFailed: "Falha no chatbot",
@@ -285,6 +299,13 @@ const I18N: Record<Language, I18nText> = {
     chatEmpty: "Upload a portfolio to start asking questions.",
     you: "You",
     assistant: "Assistant",
+    questionPanel: "Question panel",
+    answerPanel: "Answer panel",
+    recentQuestions: "Recent questions",
+    recentAnswers: "Recent answers",
+    noAnswers: "Chatbot answers will appear here.",
+    tableField: "Field",
+    tableValue: "Value",
     chatPlaceholder: "Ex: Which segment has the highest risk? What exposure is in legal action?",
     send: "Send",
     chatFailed: "Chatbot failed",
@@ -312,6 +333,82 @@ const fmtEur = (n: number, locale: string) =>
   n.toLocaleString(locale, { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+
+type ParsedTable = {
+  headers: string[];
+  rows: string[][];
+};
+
+const parsePipeCells = (line: string) => {
+  const trimmed = line.trim();
+  const normalized = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  return normalized.split("|").map((cell) => cell.trim());
+};
+
+const isMarkdownSeparator = (line: string) =>
+  /^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/.test(line);
+
+function parseMarkdownTable(block: string): ParsedTable | null {
+  const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 3 || !lines[0].includes("|") || !isMarkdownSeparator(lines[1])) {
+    return null;
+  }
+
+  const headers = parsePipeCells(lines[0]);
+  const rows = lines.slice(2).map(parsePipeCells).filter((row) => row.length === headers.length && row.length > 1);
+
+  if (headers.length < 2 || rows.length === 0) {
+    return null;
+  }
+
+  return { headers, rows };
+}
+
+function parseKeyValueTable(block: string, fieldLabel: string, valueLabel: string): ParsedTable | null {
+  const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) {
+    return null;
+  }
+
+  const pairs = lines
+    .map((line) => line.match(/^([^:]{1,120}):\s+(.+)$/))
+    .filter((match): match is RegExpMatchArray => Boolean(match))
+    .map((match) => [match[1].trim(), match[2].trim()]);
+
+  if (pairs.length !== lines.length) {
+    return null;
+  }
+
+  return {
+    headers: [fieldLabel, valueLabel],
+    rows: pairs,
+  };
+}
+
+function MessageTable({ table }: { table: ParsedTable }) {
+  return (
+    <div className="assistant-table-wrap">
+      <table className="assistant-table">
+        <thead>
+          <tr>
+            {table.headers.map((header) => (
+              <th key={header}>{header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr key={`${row.join("|")}-${rowIndex}`}>
+              {row.map((cell, cellIndex) => (
+                <td key={`${cell}-${cellIndex}`}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function TrendLine({ points }: { points: TrendPoint[] }) {
   if (points.length < 2) return null;
@@ -387,7 +484,7 @@ function SectionHeader({ title, infoLabel, onInfo }: { title: string; infoLabel:
   );
 }
 
-function AssistantMessage({ text }: { text: string }) {
+function AssistantMessage({ text, fieldLabel, valueLabel }: { text: string; fieldLabel: string; valueLabel: string }) {
   const blocks = text.split(/\n\s*\n/).filter(Boolean);
 
   return (
@@ -395,6 +492,16 @@ function AssistantMessage({ text }: { text: string }) {
       {blocks.map((block, index) => {
         const lines = block.split("\n").filter(Boolean);
         const isList = lines.every((line) => /^\s*(?:[-*]|\d+\.)\s+/.test(line));
+        const markdownTable = parseMarkdownTable(block);
+        const keyValueTable = markdownTable ? null : parseKeyValueTable(block, fieldLabel, valueLabel);
+
+        if (markdownTable) {
+          return <MessageTable key={index} table={markdownTable} />;
+        }
+
+        if (keyValueTable) {
+          return <MessageTable key={index} table={keyValueTable} />;
+        }
 
         if (isList) {
           return (
@@ -451,6 +558,9 @@ export default function App() {
     if (!kpis) return [];
     return Object.entries(kpis.status_breakdown);
   }, [kpis]);
+
+  const questionMessages = useMemo(() => messages.filter((message) => message.role === "user"), [messages]);
+  const answerMessages = useMemo(() => messages.filter((message) => message.role === "assistant"), [messages]);
 
   const croDashboard = useMemo(() => {
     if (!kpis) return null;
@@ -601,31 +711,34 @@ export default function App() {
     <div className="page">
       <header>
         <div className="header-row">
-          <div className="brand-block">
-            <img src="/jorgeconsulting-logo.svg" alt="PAC6 consulting logo" className="brand-logo" />
-            <div>
-              <h1>{t.title}</h1>
-              <p>{t.subtitle}</p>
+          <div className="header-main">
+            <div className="brand-copy">
+              <div>
+                <h1>{t.title}</h1>
+                <p>{t.subtitle}</p>
+              </div>
             </div>
+            <label className="language-picker" htmlFor="lang-select">
+              <span>{t.language}</span>
+              <select id="lang-select" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
+                <option value="pt">Português</option>
+                <option value="en">English</option>
+              </select>
+            </label>
           </div>
-          <label className="language-picker" htmlFor="lang-select">
-            <span>{t.language}</span>
-            <select id="lang-select" value={language} onChange={(e) => setLanguage(e.target.value as Language)}>
-              <option value="pt">Português</option>
-              <option value="en">English</option>
-            </select>
-          </label>
+          <div className="brand-mark">
+            <img src="/jorgeconsulting-logo.svg" alt="PAC6 consulting logo" className="brand-logo" />
+          </div>
         </div>
       </header>
 
       {activeInfo && (
-        <div className="info-modal-overlay" onClick={() => setActiveInfo(null)}>
+        <div className="info-modal-overlay">
           <section
             className="info-modal"
             role="dialog"
-            aria-modal="true"
+            aria-modal="false"
             aria-label={t.learnMore}
-            onClick={(event) => event.stopPropagation()}
           >
             <div className="info-panel-head">
               <strong>{t.learnMore}</strong>
@@ -899,25 +1012,56 @@ export default function App() {
       {/* ── 5) Chatbot ── */}
       <section className="panel">
         <SectionHeader title={t.sectionChat} infoLabel={t.learnMore} onInfo={() => setActiveInfo("chat")} />
-        <div className="chat-box">
-          {messages.length === 0 && <p className="muted">{t.chatEmpty}</p>}
-          {messages.map((m, idx) => (
-            <div key={idx} className={`msg ${m.role}`}>
-              <b>{m.role === "user" ? t.you : t.assistant}:</b>{" "}
-              {m.role === "assistant" ? <AssistantMessage text={m.text} /> : <span>{m.text}</span>}
+        <div className="chat-layout">
+          <div className="chat-column chat-question-panel">
+            <div className="chat-column-head">
+              <h3>{t.questionPanel}</h3>
+              <span className="hint-small">{t.recentQuestions}</span>
             </div>
-          ))}
-        </div>
-        <div className="row">
-          <input
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && askChat()}
-            placeholder={t.chatPlaceholder}
-          />
-          <button onClick={askChat} disabled={!portfolioId || loading || !question.trim()}>
-            {t.send}
-          </button>
+            <div className="chat-compose">
+              <textarea
+                className="chat-question-input"
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void askChat();
+                  }
+                }}
+                placeholder={t.chatPlaceholder}
+                rows={5}
+              />
+              <button onClick={askChat} disabled={!portfolioId || loading || !question.trim()}>
+                {t.send}
+              </button>
+            </div>
+            <div className="chat-box chat-history-box">
+              {questionMessages.length === 0 && <p className="muted">{t.chatEmpty}</p>}
+              {questionMessages.map((message, idx) => (
+                <div key={idx} className="msg user chat-history-item">
+                  <b>{t.you}</b>
+                  <span>{message.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="chat-column chat-answer-panel">
+            <div className="chat-column-head">
+              <h3>{t.answerPanel}</h3>
+              <span className="hint-small">{t.recentAnswers}</span>
+            </div>
+            <div className="chat-box chat-answer-box">
+              {answerMessages.length === 0 && <p className="muted">{t.noAnswers}</p>}
+              {answerMessages.map((message, idx) => (
+                <div key={idx} className="msg assistant">
+                  <b>{t.assistant}</b>
+                  <AssistantMessage text={message.text} fieldLabel={t.tableField} valueLabel={t.tableValue} />
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
     </div>
